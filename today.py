@@ -1,27 +1,35 @@
 #!/usr/bin/env python3
 """Refresh the neofetch-style profile SVGs with live GitHub stats.
 
-Queries the GitHub GraphQL API for followers, repos, stars, commits and
-lines of code, then rewrites the dynamic <tspan> nodes (by id) in
-dark_mode.svg / light_mode.svg, recomputing the dot leaders so values
-stay right-aligned.
+Uses the REST API (the Actions GITHUB_TOKEN cannot read several GraphQL
+fields such as stargazers, so GraphQL is avoided entirely). Queries
+followers, repos, stars, authored commits and lines of code, then
+rewrites the dynamic <tspan> nodes (by id) in dark_mode.svg /
+light_mode.svg, recomputing the dot leaders so values stay right-aligned.
 
 Environment:
-  ACCESS_TOKEN  GitHub token (falls back to GITHUB_TOKEN)
+  ACCESS_TOKEN  GitHub token (falls back to GITHUB_TOKEN; optional for
+                local runs against public data, at a lower rate limit)
   USER_NAME     GitHub login to profile (default: X1a0hu)
 """
 
 import hashlib
 import os
-from datetime import datetime, timezone
+import re
 
 import requests
 from lxml import etree
 
-API = "https://api.github.com/graphql"
+API = "https://api.github.com"
 TOKEN = os.environ.get("ACCESS_TOKEN") or os.environ.get("GITHUB_TOKEN")
 USER = os.environ.get("USER_NAME", "X1a0hu")
-HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+HEADERS = {
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+}
+if TOKEN:
+    HEADERS["Authorization"] = f"Bearer {TOKEN}"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(HERE, "cache")
@@ -39,180 +47,113 @@ PREFIXES = {
     "loc": "Lines of Code: ",
 }
 
+session = requests.Session()
+session.headers.update(HEADERS)
 
-def gql(query, variables=None):
-    resp = requests.post(
-        API,
-        json={"query": query, "variables": variables or {}},
-        headers=HEADERS,
-        timeout=60,
-    )
+
+def get(path, params=None):
+    resp = session.get(f"{API}{path}", params=params, timeout=60)
     resp.raise_for_status()
-    data = resp.json()
-    if "errors" in data:
-        raise RuntimeError(f"GraphQL errors: {data['errors']}")
-    return data["data"]
+    return resp
+
+
+def paginate(path, params=None):
+    params = dict(params or {})
+    params["per_page"] = 100
+    items = []
+    page = 1
+    while True:
+        params["page"] = page
+        batch = get(path, params).json()
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
 
 
 def user_info():
-    data = gql(
-        """query($login: String!) {
-          user(login: $login) {
-            id
-            createdAt
-            followers { totalCount }
-          }
-        }""",
-        {"login": USER},
-    )
-    return data["user"]
-
-
-def _repo_page(affiliations, cursor):
-    return gql(
-        """query($login: String!, $aff: [RepositoryAffiliation!]!, $cursor: String) {
-          user(login: $login) {
-            repositories(ownerAffiliations: $aff, isFork: false, first: 100, after: $cursor) {
-              totalCount
-              nodes {
-                nameWithOwner
-                stargazers { totalCount }
-                defaultBranchRef { name }
-              }
-              pageInfo { hasNextPage endCursor }
-            }
-          }
-        }""",
-        {"login": USER, "aff": affiliations, "cursor": cursor},
-    )["user"]["repositories"]
+    return get(f"/users/{USER}").json()
 
 
 def repos_stars_contributed():
-    """Owned repo count, total stars on owned repos, contributed-to count,
-    and the full non-fork repo list (all affiliations) for the LOC pass."""
-    owned_total = 0
-    stars = 0
-    cursor = None
-    while True:
-        page = _repo_page(["OWNER"], cursor)
-        owned_total = page["totalCount"]
-        stars += sum(n["stargazers"]["totalCount"] for n in page["nodes"])
-        if not page["pageInfo"]["hasNextPage"]:
-            break
-        cursor = page["pageInfo"]["endCursor"]
+    """Owned non-fork repo count, stars on them, contributed-to count,
+    and every non-fork repo (owned + member) for the commits/LOC pass."""
+    owned = [r for r in paginate(f"/users/{USER}/repos", {"type": "owner"}) if not r["fork"]]
+    stars = sum(r["stargazers_count"] for r in owned)
 
-    all_repos = []
-    all_total = 0
-    cursor = None
-    while True:
-        page = _repo_page(["OWNER", "COLLABORATOR", "ORGANIZATION_MEMBER"], cursor)
-        all_total = page["totalCount"]
-        all_repos.extend(page["nodes"])
-        if not page["pageInfo"]["hasNextPage"]:
-            break
-        cursor = page["pageInfo"]["endCursor"]
-
-    contributed = max(all_total - owned_total, 0)
-    return owned_total, stars, contributed, all_repos
+    owned_names = {r["full_name"] for r in owned}
+    member = [
+        r
+        for r in paginate(f"/users/{USER}/repos", {"type": "member"})
+        if not r["fork"] and r["full_name"] not in owned_names
+    ]
+    return len(owned), stars, len(member), owned + member
 
 
-def commit_count(created_at):
-    """Sum commit contributions year by year (contributionsCollection is
-    queried per calendar-year window)."""
-    start = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-    now = datetime.now(timezone.utc)
-    total = 0
-    for year in range(start.year, now.year + 1):
-        frm = max(datetime(year, 1, 1, tzinfo=timezone.utc), start)
-        to = min(datetime(year + 1, 1, 1, tzinfo=timezone.utc), now)
-        data = gql(
-            """query($login: String!, $from: DateTime!, $to: DateTime!) {
-              user(login: $login) {
-                contributionsCollection(from: $from, to: $to) {
-                  commitContributionsByRepository(maxRepositories: 100) {
-                    contributions { totalCount }
-                  }
-                }
-              }
-            }""",
-            {"login": USER, "from": frm.isoformat(), "to": to.isoformat()},
-        )
-        total += sum(
-            r["contributions"]["totalCount"]
-            for r in data["user"]["contributionsCollection"]["commitContributionsByRepository"]
-        )
-    return total
-
-
-def _cache_path(name_with_owner):
-    digest = hashlib.sha256(f"{USER}:{name_with_owner}".encode()).hexdigest()
+def _cache_path(full_name):
+    digest = hashlib.sha256(f"{USER}:{full_name}".encode()).hexdigest()
     return os.path.join(CACHE_DIR, f"{digest}.txt")
 
 
-def _history_page(owner, name, user_id, cursor):
-    return gql(
-        """query($owner: String!, $name: String!, $id: ID!, $cursor: String) {
-          repository(owner: $owner, name: $name) {
-            defaultBranchRef {
-              target {
-                ... on Commit {
-                  history(first: 100, after: $cursor, author: {id: $id}) {
-                    totalCount
-                    edges { node { additions deletions } }
-                    pageInfo { hasNextPage endCursor }
-                  }
-                }
-              }
-            }
-          }
-        }""",
-        {"owner": owner, "name": name, "id": user_id, "cursor": cursor},
-    )["repository"]["defaultBranchRef"]["target"]["history"]
+def _authored_commits_head(full_name):
+    """(authored commit count, newest authored SHA) on the default branch,
+    via one per_page=1 request and the Link header."""
+    resp = session.get(
+        f"{API}/repos/{full_name}/commits",
+        params={"author": USER, "per_page": 1},
+        timeout=60,
+    )
+    if resp.status_code == 409:  # empty repository
+        return 0, ""
+    resp.raise_for_status()
+    batch = resp.json()
+    if not batch:
+        return 0, ""
+    link = resp.headers.get("Link", "")
+    m = re.search(r'[?&]page=(\d+)>; rel="last"', link)
+    count = int(m.group(1)) if m else len(batch)
+    return count, batch[0]["sha"]
 
 
-def loc_for_repo(name_with_owner, user_id):
-    """(additions, deletions) authored by the user on the default branch.
+def loc_for_repo(full_name):
+    """(additions, deletions, authored_commits) on the default branch.
 
-    Cached per repo: if the authored-commit totalCount is unchanged since
-    the last run, the cached sums are reused instead of re-walking history.
+    Cached per repo: if the authored-commit count and newest SHA are
+    unchanged since the last run, cached sums are reused.
     """
-    owner, name = name_with_owner.split("/", 1)
-    cache_file = _cache_path(name_with_owner)
+    count, head = _authored_commits_head(full_name)
+    if count == 0:
+        return 0, 0, 0
 
-    first = _history_page(owner, name, user_id, None)
-    my_commits = first["totalCount"]
-
+    cache_file = _cache_path(full_name)
     if os.path.exists(cache_file):
         with open(cache_file) as f:
             parts = f.read().split()
-        if len(parts) == 3 and int(parts[2]) == my_commits:
-            return int(parts[0]), int(parts[1])
+        if len(parts) == 4 and int(parts[2]) == count and parts[3] == head:
+            return int(parts[0]), int(parts[1]), count
 
+    commits = paginate(f"/repos/{full_name}/commits", {"author": USER})
     additions = deletions = 0
-    page = first
-    while True:
-        for edge in page["edges"]:
-            additions += edge["node"]["additions"]
-            deletions += edge["node"]["deletions"]
-        if not page["pageInfo"]["hasNextPage"]:
-            break
-        page = _history_page(owner, name, user_id, page["pageInfo"]["endCursor"])
+    for c in commits:
+        detail = get(f"/repos/{full_name}/commits/{c['sha']}").json()
+        stats = detail.get("stats") or {}
+        additions += stats.get("additions", 0)
+        deletions += stats.get("deletions", 0)
 
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(cache_file, "w") as f:
-        f.write(f"{additions} {deletions} {my_commits}")
-    return additions, deletions
+        f.write(f"{additions} {deletions} {count} {head}")
+    return additions, deletions, count
 
 
-def lines_of_code(repos, user_id):
-    total_add = total_del = 0
+def commits_and_loc(repos):
+    total_commits = total_add = total_del = 0
     for repo in repos:
-        if not repo["defaultBranchRef"]:
-            continue
-        add, dele = loc_for_repo(repo["nameWithOwner"], user_id)
+        add, dele, count = loc_for_repo(repo["full_name"])
         total_add += add
         total_del += dele
-    return total_add - total_del, total_add, total_del
+        total_commits += count
+    return total_commits, total_add - total_del, total_add, total_del
 
 
 def _set(root, elem_id, text):
@@ -262,20 +203,16 @@ def fill_svg(path, stats):
 
 
 def main():
-    if not TOKEN:
-        raise SystemExit("ACCESS_TOKEN / GITHUB_TOKEN is not set")
-
     info = user_info()
     repos, stars, contributed, all_repos = repos_stars_contributed()
-    commits = commit_count(info["createdAt"])
-    loc, loc_add, loc_del = lines_of_code(all_repos, info["id"])
+    commits, loc, loc_add, loc_del = commits_and_loc(all_repos)
 
     stats = {
         "repos": repos,
         "stars": stars,
         "contributed": contributed,
         "commits": commits,
-        "followers": info["followers"]["totalCount"],
+        "followers": info["followers"],
         "loc": loc,
         "loc_add": loc_add,
         "loc_del": loc_del,
