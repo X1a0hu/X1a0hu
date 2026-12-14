@@ -7,6 +7,16 @@ followers, repos, stars, authored commits and lines of code, then
 rewrites the dynamic <tspan> nodes (by id) in dark_mode.svg /
 light_mode.svg, recomputing the dot leaders so values stay right-aligned.
 
+Lines of code are counted per file, excluding generated / vendored /
+bulk-data files (node_modules, dist, lockfiles, minified bundles,
+source maps, large data dumps, ...). Counting raw commit totals made
+one bulk-imported repository dominate the card (2.48M of 2.56M lines
+from 12 commits), which reads as inflated. The per-file filter keeps
+authored code from every repository, and each run prints a per-repo
+breakdown (kept vs filtered) so the Actions log shows exactly what
+was excluded. Repositories can also be excluded wholesale via
+EXCLUDED_REPOS below; that list is intentionally empty.
+
 Environment:
   ACCESS_TOKEN  GitHub token (falls back to GITHUB_TOKEN; optional for
                 local runs against public data, at a lower rate limit)
@@ -33,6 +43,59 @@ if TOKEN:
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(HERE, "cache")
+
+# Repositories excluded from the commits/LOC pass entirely.
+# Empty on purpose: the per-file filter below handles bulk imports
+# without hiding a repository's authored code. Add "owner/repo"
+# strings here only for a repo that should not count at all.
+EXCLUDED_REPOS = set()
+
+# Path segments that mark vendored / generated / build output.
+GENERATED_SEGMENTS = {
+    "node_modules", "bower_components", "vendor", "third_party",
+    "external", "dist", "build", "out", "target", ".next", "coverage",
+    "__pycache__", ".venv", "venv", "site-packages", "Pods",
+    "DerivedData", ".gradle", "obj", "bin",
+}
+
+LOCKFILES = {
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
+    "poetry.lock", "Pipfile.lock", "composer.lock", "Gemfile.lock",
+    "go.sum", "flake.lock",
+}
+
+# Extensions that are data, not authored code.
+DATA_EXTENSIONS = {".csv", ".tsv", ".parquet", ".arrow"}
+# Data-ish extensions excluded only when a single commit adds a bulk
+# dump of them (small hand-written JSON/XML/SQL still counts).
+BULK_DATA_EXTENSIONS = {".json", ".xml", ".sql", ".yaml", ".yml"}
+BULK_DATA_THRESHOLD = 1000
+
+GENERATED_SUFFIXES = (
+    ".min.js", ".min.css", ".map", ".snap", ".lock",
+    ".generated.py", ".generated.ts", ".generated.js",
+    "_pb2.py", ".pb.go", ".g.dart",
+)
+
+
+def is_generated_path(path, additions=0):
+    """True when a changed file should not count toward lines of code."""
+    parts = [p for p in path.replace("\\", "/").split("/") if p]
+    if any(p in GENERATED_SEGMENTS for p in parts[:-1]):
+        return True
+    name = parts[-1] if parts else ""
+    if name in LOCKFILES:
+        return True
+    lower = name.lower()
+    if lower.endswith(GENERATED_SUFFIXES):
+        return True
+    _, ext = os.path.splitext(lower)
+    if ext in DATA_EXTENSIONS:
+        return True
+    if ext in BULK_DATA_EXTENSIONS and additions > BULK_DATA_THRESHOLD:
+        return True
+    return False
+
 
 # Total character width (including the leading ". ") that stat lines are
 # padded to. Keep in sync with the SVG templates.
@@ -91,7 +154,8 @@ def repos_stars_contributed():
 
 
 def _cache_path(full_name):
-    digest = hashlib.sha256(f"{USER}:{full_name}".encode()).hexdigest()
+    # "v2" invalidates caches written by the raw-totals version.
+    digest = hashlib.sha256(f"{USER}:{full_name}:v2-filtered".encode()).hexdigest()
     return os.path.join(CACHE_DIR, f"{digest}.txt")
 
 
@@ -115,44 +179,87 @@ def _authored_commits_head(full_name):
     return count, batch[0]["sha"]
 
 
+def _filtered_commit_stats(detail):
+    """(additions, deletions, filtered_additions) for one commit detail,
+    summing per-file stats and skipping generated/vendored files.
+
+    Falls back to the commit's raw totals when the file list is absent
+    (the API caps it at 300 files; a truncated list is detected by
+    comparing against the raw totals and reported in the log)."""
+    stats = detail.get("stats") or {}
+    files = detail.get("files")
+    if not files:
+        return stats.get("additions", 0), stats.get("deletions", 0), 0
+    additions = deletions = filtered = 0
+    for f in files:
+        f_add = f.get("additions", 0)
+        f_del = f.get("deletions", 0)
+        if is_generated_path(f.get("filename", ""), f_add):
+            filtered += f_add
+        else:
+            additions += f_add
+            deletions += f_del
+    raw_add = stats.get("additions", 0)
+    accounted = additions + filtered
+    if len(files) >= 300 and raw_add > accounted:
+        print(
+            f"  warning: commit {detail.get('sha', '')[:7]} file list "
+            f"truncated ({accounted} of {raw_add} additions listed); "
+            f"counting listed files only"
+        )
+    return additions, deletions, filtered
+
+
 def loc_for_repo(full_name):
-    """(additions, deletions, authored_commits) on the default branch.
+    """(additions, deletions, authored_commits, filtered_additions)
+    on the default branch, with generated/vendored files excluded.
 
     Cached per repo: if the authored-commit count and newest SHA are
     unchanged since the last run, cached sums are reused.
     """
     count, head = _authored_commits_head(full_name)
     if count == 0:
-        return 0, 0, 0
+        return 0, 0, 0, 0
 
     cache_file = _cache_path(full_name)
     if os.path.exists(cache_file):
         with open(cache_file) as f:
             parts = f.read().split()
-        if len(parts) == 4 and int(parts[2]) == count and parts[3] == head:
-            return int(parts[0]), int(parts[1]), count
+        if len(parts) == 5 and int(parts[2]) == count and parts[3] == head:
+            return int(parts[0]), int(parts[1]), count, int(parts[4])
 
     commits = paginate(f"/repos/{full_name}/commits", {"author": USER})
-    additions = deletions = 0
+    additions = deletions = filtered = 0
     for c in commits:
         detail = get(f"/repos/{full_name}/commits/{c['sha']}").json()
-        stats = detail.get("stats") or {}
-        additions += stats.get("additions", 0)
-        deletions += stats.get("deletions", 0)
+        add, dele, filt = _filtered_commit_stats(detail)
+        additions += add
+        deletions += dele
+        filtered += filt
 
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(cache_file, "w") as f:
-        f.write(f"{additions} {deletions} {count} {head}")
-    return additions, deletions, count
+        f.write(f"{additions} {deletions} {count} {head} {filtered}")
+    return additions, deletions, count, filtered
 
 
 def commits_and_loc(repos):
-    total_commits = total_add = total_del = 0
+    total_commits = total_add = total_del = total_filtered = 0
     for repo in repos:
-        add, dele, count = loc_for_repo(repo["full_name"])
+        name = repo["full_name"]
+        if name in EXCLUDED_REPOS:
+            print(f"{name}: excluded via EXCLUDED_REPOS")
+            continue
+        add, dele, count, filtered = loc_for_repo(name)
+        print(
+            f"{name}: commits={count} add={add:,} del={dele:,} "
+            f"net={add - dele:,} filtered_out={filtered:,}"
+        )
         total_add += add
         total_del += dele
+        total_filtered += filtered
         total_commits += count
+    print(f"total filtered out (generated/vendored): {total_filtered:,}")
     return total_commits, total_add - total_del, total_add, total_del
 
 
