@@ -32,7 +32,7 @@ text { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 16px; }
 .add { fill: #3fb950; }
 .del { fill: #f85149; }
 .cc { fill: #6e7681; }
-.hdr { font-weight: bold; }
+.hdr { font-size: 22px; font-weight: bold; }
 </style>
 <g clip-path="url(#card-clip)">
   <rect width="985" height="530" fill="#161b22"/>
@@ -43,24 +43,13 @@ text { font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 16px; }
 </g>
 <rect x="0.5" y="0.5" width="984" height="529" rx="14.5" fill="none" stroke="#30363d"/>
 <text xml:space="preserve">
-<tspan class="txt hdr" x="430" y="75">x1a0hu@github</tspan>
-<tspan class="cc" x="430" y="95">-----------------------</tspan>
-<tspan class="cc" x="430" y="115">. </tspan><tspan class="key">OS: </tspan><tspan class="txt">Windows 11, Ubuntu 22.04, Android</tspan>
-<tspan class="cc" x="430" y="135">. </tspan><tspan class="key">Host: </tspan><tspan class="txt">Shanghai Ocean University</tspan>
-<tspan class="cc" x="430" y="155">. </tspan><tspan class="key">Class: </tspan><tspan class="txt">B.Sc. CS 2027, GPA 3.75, Rank 4/137</tspan>
-<tspan class="cc" x="430" y="175">. </tspan><tspan class="key">Next: </tspan><tspan class="txt">UESTC CS Master's, Sep 2027</tspan>
-<tspan class="cc" x="430" y="195">. </tspan><tspan class="key">IDE: </tspan><tspan class="txt">VS Code, Codex</tspan>
-<tspan class="cc" x="430" y="215">. </tspan><tspan class="key">Languages.Programming: </tspan><tspan class="txt">Python, TypeScript</tspan>
-<tspan class="cc" x="430" y="235">. </tspan><tspan class="key">Languages.Real: </tspan><tspan class="txt">Mandarin, English (CET-6)</tspan>
-<tspan class="cc" x="430" y="255">. </tspan><tspan class="key">Focus: </tspan><tspan class="txt">AI Agents, Computer Vision</tspan>
-<tspan class="cc" x="430" y="275">. </tspan><tspan class="key">Research: </tspan><tspan class="txt">Fish ReID, 2 papers, 1 patent</tspan>
-<tspan class="cc" x="430" y="295">. </tspan><tspan class="key">Hobbies: </tspan><tspan class="txt">Music, Homelab, Open Source</tspan>
-<tspan class="cc" x="430" y="315">. </tspan><tspan class="key">Contact: </tspan><tspan class="txt">xiao_hu_tang@163.com</tspan>
-<tspan class="cc" x="430" y="355">- </tspan><tspan class="key">GitHub Stats </tspan><tspan class="cc">-----------------------------------------</tspan>
-<tspan class="cc" x="430" y="375">. </tspan><tspan class="key">Repos: </tspan><tspan class="cc" id="repo_dots">............................</tspan><tspan class="txt"> </tspan><tspan class="value" id="repo_data">7</tspan><tspan class="cc"> {Contributed: </tspan><tspan class="value" id="contrib_data">1</tspan><tspan class="cc">}</tspan>
-<tspan class="cc" x="430" y="395">. </tspan><tspan class="key">Stars: </tspan><tspan class="cc" id="star_dots">.............................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="star_data">0</tspan>
-<tspan class="cc" x="430" y="415">. </tspan><tspan class="key">Commits: </tspan><tspan class="cc" id="commit_dots">.........................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="commit_data">124</tspan>
-<tspan class="cc" x="430" y="435">. </tspan><tspan class="key">Followers: </tspan><tspan class="cc" id="follower_dots">.........................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="follower_data">1</tspan>
-<tspan class="cc" x="430" y="455">. </tspan><tspan class="key">Lines of Code: </tspan><tspan class="cc" id="loc_dots">........</tspan><tspan class="txt"> </tspan><tspan class="value" id="loc_data">90,552</tspan><tspan class="txt"> ( </tspan><tspan class="add" id="loc_add">142,920</tspan><tspan class="add">++</tspan><tspan class="txt">, </tspan><tspan class="del" id="loc_del">52,368</tspan><tspan class="del">--</tspan><tspan class="txt"> )</tspan>
+<tspan class="txt hdr" x="430" y="156">x1a0hu@github</tspan>
+<tspan class="cc" x="430" y="182">------------------</tspan>
+<tspan class="cc" x="430" y="230">- </tspan><tspan class="key">GitHub Stats </tspan><tspan class="cc">-----------------------------------------</tspan>
+<tspan class="cc" x="430" y="262">. </tspan><tspan class="key">Repos: </tspan><tspan class="cc" id="repo_dots">............................</tspan><tspan class="txt"> </tspan><tspan class="value" id="repo_data">7</tspan><tspan class="cc"> {Contributed: </tspan><tspan class="value" id="contrib_data">1</tspan><tspan class="cc">}</tspan>
+<tspan class="cc" x="430" y="294">. </tspan><tspan class="key">Stars: </tspan><tspan class="cc" id="star_dots">.............................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="star_data">0</tspan>
+<tspan class="cc" x="430" y="326">. </tspan><tspan class="key">Commits: </tspan><tspan class="cc" id="commit_dots">.........................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="commit_data">124</tspan>
+<tspan class="cc" x="430" y="358">. </tspan><tspan class="key">Followers: </tspan><tspan class="cc" id="follower_dots">.........................................</tspan><tspan class="txt"> </tspan><tspan class="value" id="follower_data">1</tspan>
+<tspan class="cc" x="430" y="390">. </tspan><tspan class="key">Lines of Code: </tspan><tspan class="cc" id="loc_dots">........</tspan><tspan class="txt"> </tspan><tspan class="value" id="loc_data">90,552</tspan><tspan class="txt"> ( </tspan><tspan class="add" id="loc_add">142,920</tspan><tspan class="add">++</tspan><tspan class="txt">, </tspan><tspan class="del" id="loc_del">52,368</tspan><tspan class="del">--</tspan><tspan class="txt"> )</tspan>
 </text>
 </svg>
