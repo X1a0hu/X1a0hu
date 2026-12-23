@@ -60,7 +60,7 @@ GENERATED_SEGMENTS = {
     "node_modules", "bower_components", "vendor", "third_party",
     "external", "dist", "build", "out", "target", ".next", "coverage",
     "__pycache__", ".venv", "venv", "site-packages", "Pods",
-    "DerivedData", ".gradle", "obj", "bin",
+    "DerivedData", ".gradle", "obj", "bin", "profile-3d-contrib",
 }
 
 LOCKFILES = {
